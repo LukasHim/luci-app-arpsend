@@ -21,6 +21,9 @@ define Package/luci-app-arpsend/description
   It uses iputils-arping and arp-scan as backends.
 endef
 
+define Build/Compile
+endef
+
 define Package/luci-app-arpsend/install
 	$(INSTALL_DIR) $(1)/usr/sbin
 	$(INSTALL_BIN) ./root/usr/sbin/arpsend $(1)/usr/sbin/arpsend
