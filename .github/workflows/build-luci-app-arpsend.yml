@@ -1,0 +1,79 @@
+name: Build luci-app-arpsend
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Makefile'
+      - 'src/**'
+      - 'htdocs/**'
+      - 'root/**'
+      - '.github/workflows/build-luci-app-arpsend.yml'
+  pull_request:
+    paths:
+      - 'Makefile'
+      - 'src/**'
+      - 'htdocs/**'
+      - 'root/**'
+      - '.github/workflows/build-luci-app-arpsend.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.release }} / ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        release:
+          - 23.05.6
+          - 24.10.8
+          - 25.12.6
+        arch:
+          - x86_64
+          - aarch64_cortex-a53
+          - mipsel_24kc
+          - arm_cortex-a7_neon-vfpv4
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Prepare feed
+        run: |
+          mkdir -p feed/luci-app-arpsend artifacts
+          cp -a Makefile src htdocs root feed/luci-app-arpsend/
+
+      - name: Build with OpenWrt SDK
+        uses: openwrt/gh-action-sdk@v11
+        env:
+          ARCH: ${{ matrix.arch }}-${{ matrix.release }}
+          FEED_DIR: ${{ github.workspace }}/feed
+          ARTIFACTS_DIR: ${{ github.workspace }}/artifacts
+          PACKAGES: luci-app-arpsend
+          V: s
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: luci-app-arpsend-${{ matrix.release }}-${{ matrix.arch }}
+          path: |
+            artifacts/bin/packages/**/*.ipk
+            artifacts/bin/packages/**/*.apk
+          if-no-files-found: error
+
+      - name: Upload build logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ matrix.release }}-${{ matrix.arch }}
+          path: artifacts/logs
+          if-no-files-found: ignore
+          retention-days: 7

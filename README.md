@@ -44,7 +44,7 @@ make package/luci-app-arpsend/compile V=s
 
 仓库已包含 `.github/workflows/build-luci-app-arpsend.yml`，使用官方 `openwrt/gh-action-sdk@v11` 在 OpenWrt SDK 容器内编译，无需本地安装交叉编译环境。
 
-- **触发方式**：推送到 `main`（改动 `luci-app-arpsend/` 或 workflow 时）、提交 PR，或到 GitHub 仓库的 **Actions → Build luci-app-arpsend → Run workflow** 手动触发。
+- **触发方式**：推送到 `main`（改动 `Makefile`、`src/`、`htdocs/`、`root/` 或 workflow 时）、提交 PR，或到 GitHub 仓库的 **Actions → Build luci-app-arpsend → Run workflow** 手动触发。
 - **编译矩阵**：OpenWrt `23.05.6`、`24.10.8`、`25.12.6` × `x86_64`、`aarch64_cortex-a53`、`mipsel_24kc`、`arm_cortex-a7_neon-vfpv4`，共 12 个包。
 - **下载产物**：每个任务会生成一个 artifact，名称为 `luci-app-arpsend-<release>-<arch>`。23.05 / 24.10 为 `.ipk`，25.12（默认 APK）为 `.apk`。任务失败时还会上传 `logs-<release>-<arch>` 便于排查。
 
