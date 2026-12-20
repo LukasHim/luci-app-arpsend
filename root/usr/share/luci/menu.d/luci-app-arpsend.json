@@ -1,0 +1,13 @@
+{
+	"admin/network/arpsend": {
+		"title": "ARP 工具",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "arpsend/main"
+		},
+		"depends": {
+			"acl": [ "luci-app-arpsend" ]
+		}
+	}
+}

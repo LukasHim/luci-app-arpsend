@@ -1,0 +1,17 @@
+{
+	"luci-app-arpsend": {
+		"description": "Grant access to the arpsend helper (requires root)",
+		"read": {
+			"file": {
+				"/usr/sbin/arpsend": [ "exec" ],
+				"/usr/sbin/arpsend *": [ "exec" ]
+			}
+		},
+		"write": {
+			"file": {
+				"/usr/sbin/arpsend": [ "exec" ],
+				"/usr/sbin/arpsend *": [ "exec" ]
+			}
+		}
+	}
+}
