@@ -152,25 +152,33 @@ return view.extend({
 			E('option', { 'value': 'ban' }, 'ban — ' + _('先发全零目标 MAC，结束时补发正式报文'))
 		]);
 
+		var useGwMacBtn = E('button', {
+			'type': 'button', 'class': 'cbi-button cbi-button-neutral'
+		}, _('使用网关 MAC'));
+		var useIfaceMacBtn = E('button', {
+			'type': 'button', 'class': 'cbi-button cbi-button-neutral'
+		}, _('使用接口 MAC'));
+
 		var countInp = E('input', {
 			'type': 'number', 'class': 'cbi-input-text',
-			'value': '1', 'min': '1', 'max': '100', 'step': '1'
+			'value': '0', 'min': '0', 'step': '1'
 		});
 		var durationInp = E('input', {
 			'type': 'number', 'class': 'cbi-input-text',
-			'value': '5', 'min': '1', 'max': '20', 'step': '1'
+			'value': '0', 'min': '0', 'step': '1'
 		});
 		var zeroSha = E('input', { 'type': 'checkbox' });
 
-		var countRow = row(_('发送次数'), countInp, _('spoof 模式下发送的报文数量'));
-		var durationRow = row(_('持续时间(秒)'), durationInp, _('ban 模式下以 1 秒间隔发送全零目标 MAC 报文的时长，默认 5 秒'));
+		var countRow = row(_('发送次数'), countInp, _('spoof 模式下发送的报文数量，0 表示无限次（直到点击停止）'));
+		var durationRow = row(_('持续时间(秒)'), durationInp, _('ban 模式下以 1 秒间隔发送全零目标 MAC 报文的时长，0 表示无限持续（直到点击停止）'));
 		var zeroShaRow = row(_('附加'), E('label', { 'class': 'cbi-checkbox' }, [
 			zeroSha,
 			' ',
 			_('同时将 ARP 源 MAC 置为 00:00:00:00:00:00')
 		]), _('部分场景下让网关彻底丢弃该 IP 的流量'));
 
-		var sendBtn = E('button', { 'class': 'cbi-button cbi-button-negative' }, _('发送 ARP 应答'));
+		var startBtn = E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-negative' }, _('启动'));
+		var stopBtn = E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-neutral', 'disabled': 'disabled' }, _('停止'));
 
 		function updateMode() {
 			var ban = (modeSel.value === 'ban');
@@ -303,7 +311,73 @@ return view.extend({
 			});
 		}
 
-		function doSend() {
+		/* ---------- streaming send logs / start & stop ---------- */
+
+		var polling = false;
+		var pollTimer = null;
+		var running = false;
+
+		function setRunning(v) {
+			running = !!v;
+			startBtn.disabled = running;
+			stopBtn.disabled = !running;
+		}
+
+		function splitPoll(out) {
+			var text = String(out || '');
+			var idx = text.indexOf('\n');
+			var state = (idx >= 0 ? text.slice(0, idx) : text).replace(/\r$/, '');
+
+			return {
+				running: state === 'running',
+				log: idx >= 0 ? text.slice(idx + 1) : ''
+			};
+		}
+
+		function pollOnce() {
+			return fs.exec(CMD, [ 'poll' ]).then(function(res) {
+				var p = splitPoll((res && res.stdout) || '');
+
+				setRunning(p.running);
+				setLog(p.log.replace(/\s+$/, '') || _('就绪'));
+				return p.running;
+			}).catch(function(e) {
+				setRunning(false);
+				setLog(_('读取日志失败: ') + errText(e));
+				return false;
+			});
+		}
+
+		function stopPolling() {
+			polling = false;
+			if (pollTimer) {
+				clearTimeout(pollTimer);
+				pollTimer = null;
+			}
+		}
+
+		function pollLoop() {
+			if (!polling)
+				return;
+
+			pollOnce().then(function(isRunning) {
+				if (!polling)
+					return;
+				if (isRunning)
+					pollTimer = setTimeout(pollLoop, 500);
+				else
+					stopPolling();
+			});
+		}
+
+		function beginPolling() {
+			if (polling)
+				return;
+			polling = true;
+			pollLoop();
+		}
+
+		function doStart() {
 			var ifn = ifaceSel.value;
 			var sip = spa.value.trim(), smac = sha.value.trim();
 			var dip = tpa.value.trim(), dmac = tha.value.trim();
@@ -320,8 +394,14 @@ return view.extend({
 			if (!macOk(dmac))
 				return setLog(_('目标 MAC 格式不正确'));
 
+			var count = String(countInp.value === '' ? '0' : countInp.value).trim();
+			var duration = String(durationInp.value === '' ? '0' : durationInp.value).trim();
+
+			if (!/^[0-9]+$/.test(count) || !/^[0-9]+$/.test(duration))
+				return setLog(_('发送次数和持续时间必须是非负整数'));
+
 			var args = [
-				'send',
+				'start',
 				'--iface', ifn,
 				'--src-ip', sip,
 				'--src-mac', smac,
@@ -332,33 +412,47 @@ return view.extend({
 			];
 
 			if (mode === 'ban') {
-				args.push('--duration', String(durationInp.value || '5'));
+				args.push('--duration', duration);
 				if (zeroSha.checked)
 					args.push('--zero-sha');
 			} else {
-				args.push('--count', String(countInp.value || '1'));
+				args.push('--count', count);
 			}
 
-			sendBtn.disabled = true;
-			setLog(_('发送中…'));
-
-			var t0 = Date.now();
+			startBtn.disabled = true;
+			setLog(_('启动中…'));
 
 			fs.exec(CMD, args).then(function(res) {
-				var out = ((res && res.stdout) || '').trim();
 				var err = ((res && res.stderr) || '').trim();
-				var txt = out;
 
-				if (err)
-					txt += (txt ? '\n' : '') + err;
-				if (!txt)
-					txt = _('完成') + ' (code ' + res.code + ')';
+				if (res && res.code !== 0) {
+					setLog(_('启动失败: ') + (err || ('code ' + res.code)));
+					setRunning(false);
+					return;
+				}
 
-				setLog(txt + '\n' + _('耗时 ') + ((Date.now() - t0) / 1000).toFixed(1) + 's');
+				setRunning(true);
+				beginPolling();
 			}).catch(function(e) {
-				setLog(_('发送失败: ') + errText(e));
+				setRunning(false);
+				setLog(_('启动失败: ') + errText(e));
+			});
+		}
+
+		function doStop() {
+			stopBtn.disabled = true;
+			setLog(_('停止中…'));
+
+			fs.exec(CMD, [ 'stop' ]).then(function(res) {
+				var err = ((res && res.stderr) || '').trim();
+
+				if (res && res.code !== 0 && err)
+					setLog(_('停止失败: ') + err);
+			}).catch(function(e) {
+				setLog(_('停止失败: ') + errText(e));
 			}).then(function() {
-				sendBtn.disabled = false;
+				stopPolling();
+				return pollOnce();
 			});
 		}
 
@@ -381,13 +475,39 @@ return view.extend({
 		spa.addEventListener('blur', autofill);
 
 		modeSel.addEventListener('change', updateMode);
+		useGwMacBtn.addEventListener('click', function(ev) {
+			ev.preventDefault();
+			var it = self.current;
+
+			if (it && it.gateway_mac) {
+				tha.value = it.gateway_mac;
+				setLog(_('已使用网关 MAC: ') + it.gateway_mac);
+			} else {
+				setLog(_('未获取到网关 MAC'));
+			}
+		});
+		useIfaceMacBtn.addEventListener('click', function(ev) {
+			ev.preventDefault();
+			var it = self.current;
+
+			if (it && it.mac) {
+				tha.value = it.mac;
+				setLog(_('已使用接口 MAC: ') + it.mac);
+			} else {
+				setLog(_('未获取到接口 MAC'));
+			}
+		});
 		scanBtn.addEventListener('click', function(ev) {
 			ev.preventDefault();
 			doScan();
 		});
-		sendBtn.addEventListener('click', function(ev) {
+		startBtn.addEventListener('click', function(ev) {
 			ev.preventDefault();
-			doSend();
+			doStart();
+		});
+		stopBtn.addEventListener('click', function(ev) {
+			ev.preventDefault();
+			doStop();
 		});
 
 		/* ---------- layout ---------- */
@@ -409,14 +529,15 @@ return view.extend({
 				row(_('源 IP'), spa, _('被冒充的 IP，输入时按扫描结果自动补全，并自动填充源 MAC')),
 				row(_('源 MAC'), sha, _('可从扫描结果自动填充，也可手动修改')),
 				row(_('目标 IP'), tpa, _('默认填充接口读取到的网关地址')),
-				row(_('目标 MAC'), tha, _('默认填充接口读取到的网关 MAC')),
+				row(_('目标 MAC'), [ tha, ' ', useGwMacBtn, ' ', useIfaceMacBtn ],
+					_('默认填充接口读取到的网关 MAC，可点击右侧按钮选择使用网关 MAC 或接口 MAC')),
 				row(_('模式'), modeSel,
 					'ban: ' + _('先每秒发送目标 MAC 全为 0 的报文，结束后使用填写的目标 MAC 发送一帧')),
 				countRow,
 				durationRow,
 				zeroShaRow,
 				E('div', { 'class': 'cbi-value' }, [
-					E('div', { 'class': 'cbi-value-field' }, [ sendBtn ])
+					E('div', { 'class': 'cbi-value-field' }, [ startBtn, ' ', stopBtn ])
 				])
 			]),
 
@@ -438,6 +559,10 @@ return view.extend({
 		updateMode();
 		renderScan([]);
 		loadInfo(ifaceSel.value);
+		pollOnce().then(function(isRunning) {
+			if (isRunning)
+				beginPolling();
+		});
 
 		return root;
 	}

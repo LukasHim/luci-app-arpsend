@@ -6,14 +6,12 @@ on:
     branches: [main]
     paths:
       - 'Makefile'
-      - 'src/**'
       - 'htdocs/**'
       - 'root/**'
       - '.github/workflows/build-luci-app-arpsend.yml'
   pull_request:
     paths:
       - 'Makefile'
-      - 'src/**'
       - 'htdocs/**'
       - 'root/**'
       - '.github/workflows/build-luci-app-arpsend.yml'
@@ -34,14 +32,9 @@ jobs:
       fail-fast: false
       matrix:
         release:
-          - 23.05.6
-          - 24.10.8
           - 25.12.6
         arch:
-          - x86_64
           - aarch64_cortex-a53
-          - mipsel_24kc
-          - arm_cortex-a7_neon-vfpv4
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -49,7 +42,7 @@ jobs:
       - name: Prepare feed
         run: |
           mkdir -p feed/luci-app-arpsend artifacts
-          cp -a Makefile src htdocs root feed/luci-app-arpsend/
+          cp -a Makefile htdocs root feed/luci-app-arpsend/
 
       - name: Build with OpenWrt SDK
         uses: openwrt/gh-action-sdk@v11
