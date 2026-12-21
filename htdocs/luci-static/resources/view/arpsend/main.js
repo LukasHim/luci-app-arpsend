@@ -178,7 +178,7 @@ return view.extend({
 		});
 
 		var modeSel = E('select', { 'class': 'cbi-input-select' }, [
-			E('option', { 'value': 'spoof' }, 'spoof — ' + _('发送伪造 ARP 应答')),
+			E('option', { 'value': 'spoof' }, 'spoof — ' + _('发送伪造 ARP 报文（ARP Request）')),
 			E('option', { 'value': 'ban' }, 'ban — ' + _('先发全零目标 MAC，结束时补发正式报文'))
 		]);
 
@@ -246,7 +246,7 @@ return view.extend({
 		function fingerprintOne(ifname, h, cell) {
 			cell.textContent = _('查询中…');
 
-			return fs.exec(CMD, [ 'fingerprint', ifname, h.ip ]).then(function(res) {
+			return fs.exec(CMD, [ 'fingerprint', ifname, h.ip, h.mac || '' ]).then(function(res) {
 				var fp = parseJSON((res && res.stdout) || '', null);
 
 				if (!res || res.code !== 0 || !fp) {

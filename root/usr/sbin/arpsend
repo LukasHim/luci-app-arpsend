@@ -264,17 +264,18 @@ cmd_scan() {
 }
 
 fp_probe() {
-	local ifname=$1 ip=$2 opt=$3 out
+	local ifname=$1 ip=$2 opt=$3 dmac=$4 out
 
+	set -- --interface="$ifname" --quiet --plain --ignoredups \
+		--retry=1 --format='${ip} ${mac}\n'
+	[ -n "$dmac" ] && set -- "$@" --destaddr="$dmac"
 	if [ -n "$opt" ]; then
-		out=$("$ARPSCAN" --interface="$ifname" --quiet --plain --ignoredups \
-			--retry=1 --timeout=150 --format='${ip} ${mac}\n' \
-			"$opt" "$ip" 2>/dev/null) || true
+		set -- "$@" --timeout=150 "$opt" "$ip"
 	else
-		out=$("$ARPSCAN" --interface="$ifname" --quiet --plain --ignoredups \
-			--retry=1 --timeout=300 --format='${ip} ${mac}\n' \
-			"$ip" 2>/dev/null) || true
+		set -- "$@" --timeout=300 "$ip"
 	fi
+
+	out=$("$ARPSCAN" "$@" 2>/dev/null) || true
 
 	printf '%s\n' "$out" |
 		awk -v ip="$ip" '$1 == ip { print tolower($2); exit }'
@@ -308,7 +309,7 @@ fp_lookup() {
 }
 
 cmd_fingerprint() {
-	local ifname=$1 ip=$2 mac fp="" system opt
+	local ifname=$1 ip=$2 known_mac=${3:-} mac resp fp="" system opt
 
 	if [ -z "$ifname" ] || [ -z "$ip" ]; then
 		echo "missing interface or IP address" >&2
@@ -319,16 +320,22 @@ cmd_fingerprint() {
 		return 1
 	fi
 	ip_valid "$ip" || { echo "invalid IP address" >&2; return 1; }
+	if [ -n "$known_mac" ]; then
+		mac_valid "$known_mac" || { echo "invalid MAC address" >&2; return 1; }
+		known_mac=$(printf '%s' "$known_mac" | tr 'A-F' 'a-f')
+	fi
 	if [ ! -x "$ARPSCAN" ]; then
 		echo "arp-scan not found at $ARPSCAN" >&2
 		return 1
 	fi
 
-	mac=$(fp_probe "$ifname" "$ip" "")
-	if [ -z "$mac" ]; then
+	# Liveness probe; use unicast when the MAC is already known.
+	resp=$(fp_probe "$ifname" "$ip" "" "$known_mac")
+	if [ -z "$resp" ]; then
 		printf '{"ip":"%s","mac":"","fingerprint":"","system":"No Response"}\n' "$ip"
 		return 0
 	fi
+	mac=${known_mac:-$resp}
 
 	for opt in \
 		"--arpspa=127.0.0.1" \
@@ -342,7 +349,7 @@ cmd_fingerprint() {
 		"--arppro=0x8137" \
 		"--arppln=6" \
 		"--arphln=8"; do
-		if [ -n "$(fp_probe "$ifname" "$ip" "$opt")" ]; then
+		if [ -n "$(fp_probe "$ifname" "$ip" "$opt" "$mac")" ]; then
 			fp="${fp}1"
 		else
 			fp="${fp}0"
@@ -372,10 +379,10 @@ wait_interval() {
 }
 
 send_frame() {
-	local eth_dst=$1 eth_src=$2 sha=$3 tha=$4 tpa=$5 err rc
+	local eth_dst=$1 eth_src=$2 sha=$3 tha=$4 tpa=$5 op=${6:-1} err rc
 
 	err=$("$ARPSCAN" --interface="$IFACE" --quiet --plain --ignoredups \
-		--retry=1 --timeout=10 --arpop=2 \
+		--retry=1 --timeout=10 --arpop="$op" \
 		--arpsha="$sha" --arpspa="$SRC_IP" --arptha="$tha" \
 		--destaddr="$eth_dst" --srcaddr="$eth_src" \
 		"$tpa" 2>&1 >/dev/null)
@@ -440,7 +447,7 @@ cmd_worker() {
 
 		while [ "$STOP" = 0 ]; do
 			i=$((i + 1))
-			if ! send_frame "$ZERO_MAC" "$SRC_MAC" "$sha" "$ZERO_MAC" "$DST_IP"; then
+			if ! send_frame "$ZERO_MAC" "$SRC_MAC" "$sha" "$ZERO_MAC" "$DST_IP" 2; then
 				log "failed, stopping"
 				exit 1
 			fi
@@ -454,8 +461,8 @@ cmd_worker() {
 			wait_interval
 		done
 
-		log "phase 2: final frame to $DST_MAC"
-		if ! send_frame "$DST_MAC" "$SRC_MAC" "$SRC_MAC" "$DST_MAC" "$DST_IP"; then
+		log "phase 2: final ARP request to $DST_MAC"
+		if ! send_frame "$DST_MAC" "$SRC_MAC" "$SRC_MAC" "$DST_MAC" "$DST_IP" 1; then
 			log "failed, stopping"
 			exit 1
 		fi
@@ -463,7 +470,7 @@ cmd_worker() {
 	else
 		while [ "$STOP" = 0 ]; do
 			i=$((i + 1))
-			if ! send_frame "$DST_MAC" "$SRC_MAC" "$SRC_MAC" "$DST_MAC" "$DST_IP"; then
+			if ! send_frame "$DST_MAC" "$SRC_MAC" "$SRC_MAC" "$DST_MAC" "$DST_IP" 1; then
 				log "failed, stopping"
 				exit 1
 			fi
@@ -586,7 +593,7 @@ Usage:
   $0 interfaces
   $0 info <iface>
   $0 scan <iface>
-  $0 fingerprint <iface> <ip>
+  $0 fingerprint <iface> <ip> [mac]
   $0 start --iface IF --src-ip IP --src-mac MAC --dst-ip IP --dst-mac MAC
            [--mode spoof|ban] [--count N] [--duration SEC]
            [--interval SEC] [--zero-sha]
@@ -602,7 +609,7 @@ case "$cmd" in
 	interfaces) cmd_interfaces ;;
 	info) cmd_info "${1:-}" ;;
 	scan) cmd_scan "${1:-}" ;;
-	fingerprint) cmd_fingerprint "${1:-}" "${2:-}" ;;
+	fingerprint) cmd_fingerprint "${1:-}" "${2:-}" "${3:-}" ;;
 	start) cmd_start "$@" ;;
 	stop) cmd_stop ;;
 	poll) cmd_poll ;;

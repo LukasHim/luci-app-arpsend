@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-arpsend
-PKG_VERSION:=1.2.0
+PKG_VERSION:=1.3.0
 PKG_RELEASE:=1
 PKG_LICENSE:=GPL-2.0-only
 
@@ -16,7 +16,7 @@ define Package/luci-app-arpsend
 endef
 
 define Package/luci-app-arpsend/description
-  LuCI application to send crafted ARP replies on a chosen interface
+  LuCI application to send crafted ARP frames on a chosen interface
   (spoof / ban mode) and to ARP-scan the IPv4 subnet of that interface.
   All ARP operations are performed with arp-scan.
 endef
