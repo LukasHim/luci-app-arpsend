@@ -278,28 +278,7 @@ return view.extend({
 			});
 		}
 
-		function fingerprintList(ifname, list) {
-			var gen = self.fpGeneration;
-			var i = 0;
-
-			function next() {
-				if (gen !== self.fpGeneration || i >= list.length)
-					return;
-
-				var h = list[i++];
-				var cell = self.fpCells[h.ip];
-
-				if (!cell)
-					return next();
-
-				fingerprintOne(ifname, h, cell).then(next);
-			}
-
-			next();
-		}
-
 		function renderScan(list) {
-			self.fpGeneration = (self.fpGeneration || 0) + 1;
 			self.fpCells = Object.create(null);
 
 			while (scanBody.firstChild)
@@ -411,7 +390,6 @@ return view.extend({
 				renderScan(list);
 				rebuildIpList(list);
 				setLog(_('扫描完成，发现 ') + list.length + _(' 台主机'));
-				fingerprintList(it.name, list);
 			}).catch(function(e) {
 				setLog(_('扫描失败: ') + errText(e));
 			}).then(function() {
