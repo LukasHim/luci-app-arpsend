@@ -20,10 +20,13 @@ OpenWrt LuCI 应用：在指定接口上发送自定义 ARP 报文（用于更�
 - **目标填充**：目标 IP 输入框绑定 `<datalist>`，候选项来自扫描结果；输入或选择扫描结果中的 IP 时自动填充目标 MAC（也可从结果表格点击“填充”）。
 - **启动 / 停止**：发送任务改为“启动 / 停止”后台任务，页面日志实时流式刷新。
 - **发送模式**
-  - `spoof`：按填写的源 IP / 源 MAC、目标 IP / 目标 MAC 发送 ARP 报文（ARP Request，op=1）；“发送次数”默认为 `0`，表示无限次发送直到点击“停止”。
-    - 现代 Windows / Linux 会忽略主动发送的 ARP Reply，但会用 ARP Request 中的 sender 信息更新/创建 ARP 缓存，因此正式报文使用 ARP Request 以确保目标 ARP 表生效。
-  - `ban`：先以 1 秒间隔连续发送以太网目标 MAC 与 ARP target MAC 全为 `00:00:00:00:00:00` 的 ARP reply；“持续时间(秒)”默认为 `0`，表示无限持续直到点击“停止”（或正常结束后），结束时再使用填写的目标 MAC 发送一帧正式 ARP Request。
-    - 附加选项“同时将 ARP 源 MAC 置零”：ban 阶段把 ARP reply 中的 sender MAC 也写成 `00:00:00:00:00:00`。
+  - `spoof`：按填写的源 IP / 源 MAC、目标 IP / 目标 MAC 发送 ARP 报文。
+    - 现代 Windows / Linux 会忽略主动发送的 ARP Reply，但会用 ARP Request 中的 sender 信息更新/创建 ARP 缓存，因此默认 `--arpop=1`（ARP Request）以确保目标 ARP 表生效。
+  - `ban`：先按发送间隔连续发送以太网目标 MAC 与 ARP target MAC 全为 `00:00:00:00:00:00` 的报文，结束后再使用填写的目标 MAC 补发一帧正式报文。
+    - 附加选项“同时将 ARP 源 MAC 置零”：ban 阶段把 sender MAC 也写成 `00:00:00:00:00:00`。
+  - 两种模式统一使用“持续时间(秒)”和“发送间隔(秒)”：持续时间为 `0` 表示无限（直到点击“停止”），发送间隔最小 1 秒。
+- **ARP 操作码（`--arpop`）**：全局选项，默认 `1`（Request），可填 `1`–`255`，spoof / ban 及结束时还原帧共用。
+- **结束时还原**：附加选项，默认启用；任务结束（或点击停止）后先解析源 IP 的真实 MAC，再补发一帧源 IP → 真实 MAC 的正式报文以还原目标 ARP 表。若解析不到真实 MAC 则跳过。
 
 ## 目录结构
 
@@ -82,10 +85,8 @@ apk add --allow-untrusted ./luci-app-arpsend-*.apk
 2. **扫描 IPv4 网段**：点击“扫描网段”，结果出现在表格中（含 IP、MAC、厂商、系统指纹），并同步到“目标 IP”的自动补全列表；扫描完成后会自动查询各主机的系统指纹。
 3. **源 IP / 源 MAC**：默认填入接口读取到的网关和网关 MAC；右侧可点击“使用网关 MAC”或“使用接口 MAC”快速切换源 MAC。
 4. **目标 IP / 目标 MAC**：手动输入或从下拉候选中选择；若该 IP 在扫描结果中，目标 MAC 会自动填充；也可以点结果行的“填充”同时填入目标 IP 和目标 MAC。
-5. **模式**：
-   - `spoof`：显示“发送次数”（默认 0 = 无限次）。
-   - `ban`：显示“持续时间(秒)”（默认 0 = 无限持续）和“同时将 ARP 源 MAC 置零”复选框。
-6. 点击“启动”开始发送，页面日志区每 0.5 秒拉取 `/tmp/arpsend.log` 流式显示；点击“停止”终止后台任务（ban 模式停止时会补发最后一帧正式 ARP Request）。
+5. **模式 / 参数**：spoof / ban 共用“持续时间(秒)”（默认 0 = 无限）、“发送间隔(秒)”（默认 1）和“ARP 操作码 (--arpop)”（默认 1）；“附加”中“结束时还原”默认勾选，“同时将 ARP 源 MAC 置零”仅在 ban 模式显示。
+6. 点击“启动”开始发送，页面日志区每 0.5 秒拉取 `/tmp/arpsend.log` 流式显示；点击“停止”终止后台任务（结束时若启用“结束时还原”会补发源 IP 真实 MAC 的报文）。
 
 ## 命令行用法
 
@@ -102,26 +103,26 @@ apk add --allow-untrusted ./luci-app-arpsend-*.apk
 # 查询指定 IP 的系统指纹（JSON，可附带扫描到的 MAC 以避免广播探测）
 /usr/sbin/arpsend fingerprint wanmac1 192.168.2.20 aa:bb:cc:dd:ee:ff
 
-# 启动 spoof：发送 1 帧 ARP Request
+# 启动 spoof：持续 1 秒、间隔 1 秒（共 1 帧），结束后还原源 IP 的真实 MAC
 /usr/sbin/arpsend start --iface wanmac1 \
     --src-ip 192.168.2.20 --src-mac dd:dd:dd:dd:dd:dd \
     --dst-ip 192.168.2.1  --dst-mac cc:cc:cc:cc:cc:cc \
-    --mode spoof --count 1 --interval 1
+    --mode spoof --duration 1 --interval 1 --arpop 1 --restore 1
 
-# 启动 spoof：无限发送（count 为 0 或省略），直到 stop
+# 启动 spoof：无限发送（duration 为 0 或省略），直到 stop
 /usr/sbin/arpsend start --iface wanmac1 \
     --src-ip 192.168.2.20 --src-mac dd:dd:dd:dd:dd:dd \
     --dst-ip 192.168.2.1  --dst-mac cc:cc:cc:cc:cc:cc \
-    --mode spoof --count 0
+    --mode spoof --duration 0
 
-# 启动 ban：无限持续（duration 为 0 或省略），停止时补发最终帧
+# 启动 ban：无限持续（duration 为 0 或省略），间隔 1 秒
 /usr/sbin/arpsend start --iface wanmac1 \
     --src-ip 192.168.2.20 --src-mac dd:dd:dd:dd:dd:dd \
     --dst-ip 192.168.2.1  --dst-mac cc:cc:cc:cc:cc:cc \
-    --mode ban --duration 0
+    --mode ban --duration 0 --interval 1 --arpop 1
 
-# ban + 源 MAC 置零
-/usr/sbin/arpsend start ... --mode ban --duration 0 --zero-sha
+# ban + 源 MAC 置零 + 关闭结束时还原
+/usr/sbin/arpsend start ... --mode ban --duration 0 --zero-sha --restore 0
 
 # 停止任务
 /usr/sbin/arpsend stop
@@ -132,9 +133,9 @@ apk add --allow-untrusted ./luci-app-arpsend-*.apk
 
 ### 报文构造说明
 
-- `spoof` 帧：以太网目的 = `--dst-mac`，以太网源 = `--src-mac`，ARP 操作码 = request（op=1），`sha/spa` = `--src-mac/--src-ip`，`tha/tpa` = `--dst-mac/--dst-ip`。
-- `ban` 第一阶段（`--duration` 秒，每秒 1 帧）：ARP reply（op=2），以太网目的 = `tha` = `00:00:00:00:00:00`，以太网源与 `spa/tpa` 保持不变；加 `--zero-sha` 时 `sha` 也置零。
-- `ban` 第二阶段（最后 1 帧，正常结束或点击停止时发送）：ARP Request（op=1），以太网目的 = `tha` = `--dst-mac`，其余同上。
+- `spoof` 帧：以太网目的 = `--dst-mac`，以太网源 = `--src-mac`，ARP 操作码 = `--arpop`（默认 1），`sha/spa` = `--src-mac/--src-ip`，`tha/tpa` = `--dst-mac/--dst-ip`。
+- `ban` 第一阶段（`--duration` 秒，按 `--interval` 间隔循环）：以太网目的 = `tha` = `00:00:00:00:00:00`，ARP 操作码 = `--arpop`，以太网源与 `spa/tpa` 保持不变；加 `--zero-sha` 时 `sha` 也置零。
+- 结束时还原（`--restore 1`，默认）：解析 `--src-ip` 的真实 MAC，并用该 MAC 作为 `sha`、接口 MAC 作为以太网源，向 `--dst-ip/--dst-mac` 补发一帧 ARP 操作码为 `--arpop` 的正式报文。
 
 ### 其它细节
 
@@ -143,7 +144,7 @@ apk add --allow-untrusted ./luci-app-arpsend-*.apk
 - 系统指纹探测会向目标发送多组非标准 ARP 请求（单播到目标 MAC），可能对网络栈实现不健壮的主机造成干扰，并可能在目标 ARP 表中留下探测用的临时条目（如 `1.0.0.1`）。
 - 发送任务在后台运行，PID 保存在 `/tmp/arpsend.pid`，日志写入 `/tmp/arpsend.log`（最多保留最近 100 行）；页面通过 `poll` 子命令流式获取日志。
 - 发送原始帧需要 `CAP_NET_RAW`（root）。
-- `发送次数` 和 `持续时间(秒)` 为 `0` 时表示无限次/无限持续；非 0 时按填写数值执行。
+- `持续时间(秒)` 为 `0` 时表示无限持续；非 0 时按填写时长执行。发送间隔最小为 1 秒。
 
 ## 注意
 

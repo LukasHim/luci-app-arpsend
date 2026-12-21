@@ -178,8 +178,8 @@ return view.extend({
 		});
 
 		var modeSel = E('select', { 'class': 'cbi-input-select' }, [
-			E('option', { 'value': 'spoof' }, 'spoof — ' + _('发送伪造 ARP 报文（ARP Request）')),
-			E('option', { 'value': 'ban' }, 'ban — ' + _('先发全零目标 MAC，结束时补发正式报文'))
+			E('option', { 'value': 'spoof' }, 'spoof — ' + _('按填写的源 / 目标发送 ARP 报文')),
+			E('option', { 'value': 'ban' }, 'ban — ' + _('先发全零目标 MAC，结束后补发正式报文'))
 		]);
 
 		var useGwMacBtn = E('button', {
@@ -189,33 +189,46 @@ return view.extend({
 			'type': 'button', 'class': 'cbi-button cbi-button-neutral'
 		}, _('使用接口 MAC'));
 
-		var countInp = E('input', {
-			'type': 'number', 'class': 'cbi-input-text',
-			'value': '0', 'min': '0', 'step': '1'
-		});
 		var durationInp = E('input', {
 			'type': 'number', 'class': 'cbi-input-text',
 			'value': '0', 'min': '0', 'step': '1'
 		});
+		var intervalInp = E('input', {
+			'type': 'number', 'class': 'cbi-input-text',
+			'value': '1', 'min': '1', 'step': '1'
+		});
+		var arpopInp = E('input', {
+			'type': 'number', 'class': 'cbi-input-text',
+			'value': '1', 'min': '1', 'max': '255', 'step': '1'
+		});
+		var restoreChk = E('input', { 'type': 'checkbox', 'checked': 'checked' });
 		var zeroSha = E('input', { 'type': 'checkbox' });
 
-		var countRow = row(_('发送次数'), countInp, _('spoof 模式下发送的报文数量，0 表示无限次（直到点击停止）'));
-		var durationRow = row(_('持续时间(秒)'), durationInp, _('ban 模式下以 1 秒间隔发送全零目标 MAC 报文的时长，0 表示无限持续（直到点击停止）'));
-		var zeroShaRow = row(_('附加'), E('label', { 'class': 'cbi-checkbox' }, [
+		var durationRow = row(_('持续时间(秒)'), durationInp, _('发送持续时长，0 表示无限（直到点击停止）'));
+		var intervalRow = row(_('发送间隔(秒)'), intervalInp, _('每帧之间的间隔秒数，最小 1'));
+		var arpopRow = row(_('ARP 操作码 (--arpop)'), arpopInp,
+			_('ARP 头中的操作码，1 = Request，2 = Reply，默认 1，spoof / ban 共用'));
+
+		var zeroShaWrap = E('label', { 'class': 'cbi-checkbox' }, [
 			zeroSha,
 			' ',
 			_('同时将 ARP 源 MAC 置为 00:00:00:00:00:00')
-		]), _('部分场景下让网关彻底丢弃该 IP 的流量'));
+		]);
+
+		var extraRow = row(_('附加'), E('div', {}, [
+			E('label', { 'class': 'cbi-checkbox' }, [
+				restoreChk,
+				' ',
+				_('结束时还原（补发源 IP 真实 MAC 的报文）')
+			]),
+			zeroShaWrap
+		]), _('结束时还原会先解析源 IP 的真实 MAC，并在任务结束或点击停止后补发一帧正式报文'));
 
 		var startBtn = E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-negative' }, _('启动'));
 		var stopBtn = E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-neutral', 'disabled': 'disabled' }, _('停止'));
 
 		function updateMode() {
-			var ban = (modeSel.value === 'ban');
-
-			countRow.style.display = ban ? 'none' : '';
-			durationRow.style.display = ban ? '' : 'none';
-			zeroShaRow.style.display = ban ? '' : 'none';
+			zeroShaWrap.style.display = (modeSel.value === 'ban') ? '' : 'none';
 		}
 
 		/* ---------- scan results ---------- */
@@ -489,11 +502,18 @@ return view.extend({
 			if (!macOk(dmac))
 				return setLog(_('目标 MAC 格式不正确'));
 
-			var count = String(countInp.value === '' ? '0' : countInp.value).trim();
 			var duration = String(durationInp.value === '' ? '0' : durationInp.value).trim();
+			var interval = String(intervalInp.value === '' ? '1' : intervalInp.value).trim();
+			var arpop = String(arpopInp.value === '' ? '1' : arpopInp.value).trim();
 
-			if (!/^[0-9]+$/.test(count) || !/^[0-9]+$/.test(duration))
-				return setLog(_('发送次数和持续时间必须是非负整数'));
+			if (!/^[0-9]+$/.test(duration) || !/^[0-9]+$/.test(interval) || !/^[0-9]+$/.test(arpop))
+				return setLog(_('持续时间、发送间隔和 ARP 操作码必须是非负整数'));
+
+			if (+interval < 1)
+				return setLog(_('发送间隔至少为 1 秒'));
+
+			if (+arpop < 1 || +arpop > 255)
+				return setLog(_('ARP 操作码必须在 1 - 255 之间'));
 
 			var args = [
 				'start',
@@ -503,16 +523,14 @@ return view.extend({
 				'--dst-ip', dip,
 				'--dst-mac', dmac,
 				'--mode', mode,
-				'--interval', '1'
+				'--duration', duration,
+				'--interval', interval,
+				'--arpop', arpop,
+				'--restore', restoreChk.checked ? '1' : '0'
 			];
 
-			if (mode === 'ban') {
-				args.push('--duration', duration);
-				if (zeroSha.checked)
-					args.push('--zero-sha');
-			} else {
-				args.push('--count', count);
-			}
+			if (mode === 'ban' && zeroSha.checked)
+				args.push('--zero-sha');
 
 			startBtn.disabled = true;
 			setLog(_('启动中…'));
@@ -612,7 +630,7 @@ return view.extend({
 		var root = E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('ARP 发送 / 扫描')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('在指定接口上发送伪造的 ARP 应答报文，或对接口所在 IPv4 网段进行 ARP 扫描。')),
+				_('在指定接口上发送自定义 ARP 报文，或对接口所在 IPv4 网段进行 ARP 扫描。')),
 
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('接口')),
@@ -622,17 +640,18 @@ return view.extend({
 			]),
 
 			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('发送 ARP 应答')),
+				E('h3', {}, _('发送 ARP 报文')),
 				row(_('源 IP'), spa, _('默认填充接口读取到的网关地址')),
 				row(_('源 MAC'), [ sha, ' ', useGwMacBtn, ' ', useIfaceMacBtn ],
 					_('默认填充接口读取到的网关 MAC，可点击右侧按钮选择使用网关 MAC 或接口 MAC')),
 				row(_('目标 IP'), tpa, _('从扫描结果中选择或手动输入，输入时按扫描结果自动填充目标 MAC')),
 				row(_('目标 MAC'), tha, _('可从扫描结果自动填充，也可手动修改')),
 				row(_('模式'), modeSel,
-					'ban: ' + _('先每秒发送目标 MAC 全为 0 的报文，结束后使用填写的目标 MAC 发送一帧')),
-				countRow,
+					'ban: ' + _('先按发送间隔发送目标 MAC 全为 0 的报文，结束后使用填写的目标 MAC 补发一帧')),
 				durationRow,
-				zeroShaRow,
+				intervalRow,
+				arpopRow,
+				extraRow,
 				E('div', { 'class': 'cbi-value' }, [
 					E('div', { 'class': 'cbi-value-field' }, [ startBtn, ' ', stopBtn ])
 				])
