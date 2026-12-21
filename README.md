@@ -2,18 +2,22 @@
 
 OpenWrt LuCI 应用：在指定接口上发送自定义 ARP 应答报文，并对接口所在的 IPv4 网段做 ARP 扫描。
 
-底层使用 `iputils-arping` 和 `arp-scan` 实现：
+所有 ARP 操作均由 `arp-scan` 完成：
 
-- `arp-scan`：扫描接口所在 IPv4 网段，以及构造并发送自定义 ARP 应答帧（可自定义源/目标 MAC、ARP 字段）。
-- `iputils-arping`（`arping`）：读取接口信息时主动解析网关 MAC。
+- 扫描接口所在 IPv4 网段。
+- 构造并发送自定义 ARP 应答帧（可自定义源/目标 MAC、ARP 字段）。
+- 主动解析网关 MAC。
+- 使用多组自定义 ARP 请求进行系统指纹（system fingerprint）探测。
 
 ## 功能
 
-- **接口选择**：默认 `wanmac1`（若设备上不存在则退回 `wan` 或第一个接口），自动读取接口的 MAC、IPv4 地址与掩码、网关地址与网关 MAC。
-- **扫描 IPv4 网段**：使用 `arp-scan --localnet` 对接口所在网段进行 ARP 扫描，列出发回应答的主机 IP / MAC。
-- **源 IP 自动补全**：源 IP 输入框绑定 `<datalist>`，候选项来自扫描结果；输入或选择扫描结果中的 IP 时自动填充源 MAC（也可从结果表格点击“填充”）。
-- **目标默认值**：目标 IP 默认为接口读取到的网关地址，目标 MAC 默认为网关 MAC。
-- **目标 MAC 快捷选项**：目标 MAC 输入框右侧提供“使用网关 MAC”和“使用接口 MAC”按钮。
+- **接口选择**：默认按 `*wanmac1`、`*wanmac0`、`*wan` 的顺序匹配接口（`*` 为通配符），并优先选择同时有 IPv4 地址与网关的接口；无匹配时退回第一个接口。自动读取接口的 MAC、IPv4 地址与掩码、网关地址与网关 MAC。
+- **扫描 IPv4 网段**：使用 `arp-scan --localnet` 对接口所在网段进行 ARP 扫描，列出发回应答的主机 IP / MAC / 厂商，并自动逐台查询系统指纹。
+- **厂商解码**：使用 `arp-scan` 的 `${vendor}` 字段输出 MAC 厂商（需要 `arp-scan-database` 提供 IEEE OUI 数据库），在扫描结果表格的“厂商”列显示。
+- **系统指纹**：扫描结果新增“系统指纹”列，使用与 `arp-fingerprint` 相同的多组 ARP 探测方式（全部通过 `arp-scan`），显示匹配到的操作系统类型；也可点击行内“指纹”按钮重新查询。
+- **源默认值**：源 IP / 源 MAC 默认填入接口读取到的网关地址与网关 MAC。
+- **源 MAC 快捷选项**：源 MAC 输入框右侧提供“使用网关 MAC”和“使用接口 MAC”按钮。
+- **目标填充**：目标 IP 输入框绑定 `<datalist>`，候选项来自扫描结果；输入或选择扫描结果中的 IP 时自动填充目标 MAC（也可从结果表格点击“填充”）。
 - **启动 / 停止**：发送 ARP 应答改为“启动 / 停止”后台任务，页面日志实时流式刷新。
 - **发送模式**
   - `spoof`：按填写的源 IP / 源 MAC、目标 IP / 目标 MAC 发送 ARP reply；“发送次数”默认为 `0`，表示无限次发送直到点击“停止”。
@@ -27,7 +31,7 @@ luci-app-arpsend/
 ├── Makefile                                   # 单包构建（安装脚本与 LuCI 文件）
 ├── README.md
 ├── htdocs/luci-static/resources/view/arpsend/main.js   # LuCI 页面（JS 视图）
-├── root/usr/sbin/arpsend                      # Shell 后端：调用 arping / arp-scan、任务启动与停止
+├── root/usr/sbin/arpsend                      # Shell 后端：调用 arp-scan、指纹探测、任务启动与停止
 ├── root/usr/share/luci/menu.d/luci-app-arpsend.json    # 菜单：网络 -> ARP 工具
 └── root/usr/share/rpcd/acl.d/luci-app-arpsend.json     # 允许经 rpcd 执行 /usr/sbin/arpsend
 ```
@@ -43,7 +47,7 @@ make package/luci-app-arpsend/compile V=s
 
 产物在 `bin/packages/<arch>/base/` 下（25.12 为 `.apk`）。
 
-依赖：`luci-base`、`rpcd-mod-file`、`iputils-arping`、`arp-scan`（由包依赖自动拉取），需要 OpenWrt 21.02 及以上（JS 版 LuCI 视图）。
+依赖：`luci-base`、`rpcd-mod-file`、`arp-scan`、`arp-scan-database`（由包依赖自动拉取），需要 OpenWrt 21.02 及以上（JS 版 LuCI 视图）。
 
 也可以把 `luci-app-arpsend` 目录直接放进固件源码的 `package/` 中随固件一起编译。
 
@@ -73,10 +77,10 @@ apk add --allow-untrusted ./luci-app-arpsend-*.apk
 
 ## 页面使用
 
-1. **接口**：下拉选择接口（默认 `wanmac1`），下方显示读取到的 MAC、IP/掩码、网关、网关 MAC。
-2. **扫描 IPv4 网段**：点击“扫描网段”，结果出现在表格中，并同步到“源 IP”的自动补全列表。
-3. **源 IP**：手动输入或从下拉候选中选择；若该 IP 在扫描结果中，源 MAC 会自动填充；也可以点结果行的“填充”同时填入源 IP 和源 MAC。
-4. **目标 IP / 目标 MAC**：已默认填入接口读取到的网关和网关 MAC；右侧可点击“使用网关 MAC”或“使用接口 MAC”快速切换目标 MAC。
+1. **接口**：下拉选择接口（默认依次匹配 `*wanmac1`、`*wanmac0`、`*wan`，优先选择有 IPv4 与网关的接口），下方显示读取到的 MAC、IP/掩码、网关、网关 MAC。
+2. **扫描 IPv4 网段**：点击“扫描网段”，结果出现在表格中（含 IP、MAC、厂商、系统指纹），并同步到“目标 IP”的自动补全列表；扫描完成后会自动查询各主机的系统指纹。
+3. **源 IP / 源 MAC**：默认填入接口读取到的网关和网关 MAC；右侧可点击“使用网关 MAC”或“使用接口 MAC”快速切换源 MAC。
+4. **目标 IP / 目标 MAC**：手动输入或从下拉候选中选择；若该 IP 在扫描结果中，目标 MAC 会自动填充；也可以点结果行的“填充”同时填入目标 IP 和目标 MAC。
 5. **模式**：
    - `spoof`：显示“发送次数”（默认 0 = 无限次）。
    - `ban`：显示“持续时间(秒)”（默认 0 = 无限持续）和“同时将 ARP 源 MAC 置零”复选框。
@@ -88,11 +92,14 @@ apk add --allow-untrusted ./luci-app-arpsend-*.apk
 # 列出接口（JSON）
 /usr/sbin/arpsend interfaces
 
-# 读取接口信息（JSON，必要时通过 arping 主动解析网关 MAC，最多约 3 秒）
+# 读取接口信息（JSON，必要时通过 arp-scan 主动解析网关 MAC）
 /usr/sbin/arpsend info wanmac1
 
-# 扫描接口所在 IPv4 网段（JSON 数组：[{"ip":"...","mac":"..."}, ...]）
+# 扫描接口所在 IPv4 网段（JSON 数组：[{"ip":"...","mac":"...","vendor":"..."}, ...]）
 /usr/sbin/arpsend scan wanmac1
+
+# 查询指定 IP 的系统指纹（JSON）
+/usr/sbin/arpsend fingerprint wanmac1 192.168.2.20
 
 # 启动 spoof：发送 1 帧 ARP reply
 /usr/sbin/arpsend start --iface wanmac1 \
@@ -130,9 +137,10 @@ apk add --allow-untrusted ./luci-app-arpsend-*.apk
 
 ### 其它细节
 
-- 扫描、发送报文均由 `arp-scan` 构造；扫描使用 `--localnet`，输出经解析为 JSON。
-- 网关从 `/proc/net/route` 中该接口的默认路由（`Destination=00000000` 且带 `RTF_GATEWAY`）按最小 metric 选取；网关 MAC 优先取 `/proc/net/arp`，取不到时通过 `arping -c 1 -w 3 -I <iface> <gateway>` 主动解析。
-- 发送任务在后台运行，PID 保存在 `/tmp/arpsend.pid`，日志写入 `/tmp/arpsend.log`；页面通过 `poll` 子命令流式获取日志。
+- 扫描、发送报文、网关 MAC 解析和系统指纹探测均由 `arp-scan` 完成；扫描使用 `--localnet --format='${ip}\t${mac}\t${vendor}\n'`，输出经解析为 JSON。
+- 网关从 `/proc/net/route` 中该接口的默认路由（`Destination=00000000` 且带 `RTF_GATEWAY`）按最小 metric 选取；网关 MAC 优先取 `/proc/net/arp`，取不到时通过 `arp-scan` 主动探测。
+- 系统指纹探测会向目标发送多组非标准 ARP 请求，可能对网络栈实现不健壮的主机造成干扰。
+- 发送任务在后台运行，PID 保存在 `/tmp/arpsend.pid`，日志写入 `/tmp/arpsend.log`（最多保留最近 100 行）；页面通过 `poll` 子命令流式获取日志。
 - 发送原始帧需要 `CAP_NET_RAW`（root）。
 - `发送次数` 和 `持续时间(秒)` 为 `0` 时表示无限次/无限持续；非 0 时按填写数值执行。
 

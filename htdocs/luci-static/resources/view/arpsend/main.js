@@ -60,13 +60,43 @@ return view.extend({
 	},
 
 	pickIface: function() {
-		var names = (this.ifaces || []).map(function(i) { return i.name; });
+		var list = this.ifaces || [];
+		var patterns = [ 'wanmac1', 'wanmac0', 'wan' ];
 
-		if (names.indexOf('wanmac1') >= 0)
-			return 'wanmac1';
-		if (names.indexOf('wan') >= 0)
-			return 'wan';
-		return names.length ? names[0] : 'wanmac1';
+		function matches(name, suffix) {
+			return name === suffix || name.slice(-suffix.length) === suffix;
+		}
+
+		function pick(requireNetwork) {
+			for (var p = 0; p < patterns.length; p++) {
+				var suffix = patterns[p];
+
+				/* Prefer an exact name, then the first wildcard match. */
+				for (var i = 0; i < list.length; i++) {
+					var it = list[i];
+					var name = String(it.name || '');
+
+					if (name === suffix &&
+					    (!requireNetwork || (it.ip && it.gateway)))
+						return name;
+				}
+
+				for (var j = 0; j < list.length; j++) {
+					var cand = list[j];
+					var cname = String(cand.name || '');
+
+					if (matches(cname, suffix) &&
+					    (!requireNetwork || (cand.ip && cand.gateway)))
+						return cname;
+				}
+			}
+
+			return null;
+		}
+
+		/* Prefer the matching wan interface that has both IPv4 and a gateway. */
+		return pick(true) || pick(false) ||
+		       (list.length ? list[0].name : 'wanmac1');
 	},
 
 	render: function(ifaces) {
@@ -131,16 +161,16 @@ return view.extend({
 		var ipList = E('datalist', { 'id': 'arpsend-ip-list' });
 
 		var spa = E('input', {
-			'type': 'text', 'class': 'cbi-input-text', 'list': 'arpsend-ip-list',
-			'placeholder': '192.168.1.100', 'autocomplete': 'off'
+			'type': 'text', 'class': 'cbi-input-text',
+			'placeholder': '192.168.1.1', 'autocomplete': 'off'
 		});
 		var sha = E('input', {
 			'type': 'text', 'class': 'cbi-input-text',
 			'placeholder': '00:11:22:33:44:55', 'autocomplete': 'off'
 		});
 		var tpa = E('input', {
-			'type': 'text', 'class': 'cbi-input-text',
-			'placeholder': '192.168.1.1', 'autocomplete': 'off'
+			'type': 'text', 'class': 'cbi-input-text', 'list': 'arpsend-ip-list',
+			'placeholder': '192.168.1.100', 'autocomplete': 'off'
 		});
 		var tha = E('input', {
 			'type': 'text', 'class': 'cbi-input-text',
@@ -195,6 +225,8 @@ return view.extend({
 			E('thead', {}, E('tr', { 'class': 'tr' }, [
 				E('th', { 'class': 'th' }, 'IP'),
 				E('th', { 'class': 'th' }, 'MAC'),
+				E('th', { 'class': 'th' }, _('厂商')),
+				E('th', { 'class': 'th' }, _('系统指纹')),
 				E('th', { 'class': 'th' }, _('操作'))
 			])),
 			scanBody
@@ -211,40 +243,102 @@ return view.extend({
 			});
 		}
 
+		function fingerprintOne(ifname, h, cell) {
+			cell.textContent = _('查询中…');
+
+			return fs.exec(CMD, [ 'fingerprint', ifname, h.ip ]).then(function(res) {
+				var fp = parseJSON((res && res.stdout) || '', null);
+
+				if (!res || res.code !== 0 || !fp) {
+					cell.textContent = _('查询失败');
+					cell.title = ((res && res.stderr) || '').trim();
+					return;
+				}
+
+				cell.textContent = (fp.system === 'No Response') ?
+					_('无响应') : (fp.system || _('未知'));
+				cell.title = fp.fingerprint ?
+					('fingerprint: ' + fp.fingerprint) : '';
+			}).catch(function(e) {
+				cell.textContent = _('查询失败');
+				cell.title = errText(e);
+			});
+		}
+
+		function fingerprintList(ifname, list) {
+			var gen = self.fpGeneration;
+			var i = 0;
+
+			function next() {
+				if (gen !== self.fpGeneration || i >= list.length)
+					return;
+
+				var h = list[i++];
+				var cell = self.fpCells[h.ip];
+
+				if (!cell)
+					return next();
+
+				fingerprintOne(ifname, h, cell).then(next);
+			}
+
+			next();
+		}
+
 		function renderScan(list) {
+			self.fpGeneration = (self.fpGeneration || 0) + 1;
+			self.fpCells = Object.create(null);
+
 			while (scanBody.firstChild)
 				scanBody.removeChild(scanBody.firstChild);
 
 			if (!list.length) {
 				scanBody.appendChild(E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td', 'colspan': '3' }, _('暂无结果'))
+					E('td', { 'class': 'td', 'colspan': '5' }, _('暂无结果'))
 				]));
 				return;
 			}
 
 			list.forEach(function(h) {
 				var fillBtn = E('button', { 'class': 'cbi-button cbi-button-neutral' }, _('填充'));
+				var fpBtn = E('button', { 'class': 'cbi-button cbi-button-neutral' }, _('指纹'));
+				var fpCell = E('td', {
+					'class': 'td',
+					'style': 'max-width:26em;word-break:break-word;'
+				}, _('待查询'));
+
+				self.fpCells[h.ip] = fpCell;
 
 				fillBtn.addEventListener('click', function(ev) {
 					ev.preventDefault();
-					spa.value = h.ip;
-					sha.value = h.mac;
-					setLog(_('已填充源 IP / 源 MAC: ') + h.ip + ' / ' + h.mac);
+					tpa.value = h.ip;
+					tha.value = h.mac;
+					setLog(_('已填充目标 IP / 目标 MAC: ') + h.ip + ' / ' + h.mac);
+				});
+
+				fpBtn.addEventListener('click', function(ev) {
+					ev.preventDefault();
+					fingerprintOne(self.current ? self.current.name : '', h, fpCell);
 				});
 
 				scanBody.appendChild(E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td' }, h.ip),
 					E('td', { 'class': 'td' }, h.mac),
-					E('td', { 'class': 'td' }, fillBtn)
+					E('td', {
+						'class': 'td',
+						'style': 'max-width:20em;word-break:break-word;'
+					}, h.vendor || '-'),
+					fpCell,
+					E('td', { 'class': 'td' }, [ fillBtn, ' ', fpBtn ])
 				]));
 			});
 		}
 
 		function autofill() {
-			var mac = self.hostMap[spa.value.trim()];
+			var mac = self.hostMap[tpa.value.trim()];
 
 			if (mac)
-				sha.value = mac;
+				tha.value = mac;
 		}
 
 		/* ---------- actions ---------- */
@@ -263,13 +357,13 @@ return view.extend({
 				self.current = it;
 				renderInfo(it);
 
-				tpa.value = it.gateway || '';
-				tha.value = it.gateway_mac || '';
+				spa.value = it.gateway || '';
+				sha.value = it.gateway_mac || '';
 
 				if (!it.ip) {
 					setLog(_('接口 ') + name + _(' 没有 IPv4 地址，无法扫描网段'));
 				} else if (it.gateway && !it.gateway_mac) {
-					setLog(_('未能获取网关 MAC，请手动填写目标 MAC'));
+					setLog(_('未能获取网关 MAC，请手动填写源 MAC'));
 				}
 			}).catch(function(e) {
 				infoEl.textContent = _('读取接口信息失败') + ': ' + errText(e);
@@ -304,6 +398,7 @@ return view.extend({
 				renderScan(list);
 				rebuildIpList(list);
 				setLog(_('扫描完成，发现 ') + list.length + _(' 台主机'));
+				fingerprintList(it.name, list);
 			}).catch(function(e) {
 				setLog(_('扫描失败: ') + errText(e));
 			}).then(function() {
@@ -460,6 +555,8 @@ return view.extend({
 
 		ifaceSel.addEventListener('change', function() {
 			self.hostMap = Object.create(null);
+			tpa.value = '';
+			tha.value = '';
 			renderScan([]);
 			rebuildIpList([]);
 			loadInfo(ifaceSel.value);
@@ -470,9 +567,9 @@ return view.extend({
 			loadInfo(ifaceSel.value);
 		});
 
-		spa.addEventListener('input', autofill);
-		spa.addEventListener('change', autofill);
-		spa.addEventListener('blur', autofill);
+		tpa.addEventListener('input', autofill);
+		tpa.addEventListener('change', autofill);
+		tpa.addEventListener('blur', autofill);
 
 		modeSel.addEventListener('change', updateMode);
 		useGwMacBtn.addEventListener('click', function(ev) {
@@ -480,7 +577,7 @@ return view.extend({
 			var it = self.current;
 
 			if (it && it.gateway_mac) {
-				tha.value = it.gateway_mac;
+				sha.value = it.gateway_mac;
 				setLog(_('已使用网关 MAC: ') + it.gateway_mac);
 			} else {
 				setLog(_('未获取到网关 MAC'));
@@ -491,7 +588,7 @@ return view.extend({
 			var it = self.current;
 
 			if (it && it.mac) {
-				tha.value = it.mac;
+				sha.value = it.mac;
 				setLog(_('已使用接口 MAC: ') + it.mac);
 			} else {
 				setLog(_('未获取到接口 MAC'));
@@ -520,17 +617,17 @@ return view.extend({
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('接口')),
 				row(_('接口'), [ ifaceSel, ' ', refreshBtn ],
-					_('默认 wanmac1，网关 / 网关 MAC 从所选接口读取')),
+					_('默认依次匹配 *wanmac1、*wanmac0、*wan，并优先选择有 IPv4 与网关的接口')),
 				row(_('接口信息'), infoEl)
 			]),
 
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('发送 ARP 应答')),
-				row(_('源 IP'), spa, _('被冒充的 IP，输入时按扫描结果自动补全，并自动填充源 MAC')),
-				row(_('源 MAC'), sha, _('可从扫描结果自动填充，也可手动修改')),
-				row(_('目标 IP'), tpa, _('默认填充接口读取到的网关地址')),
-				row(_('目标 MAC'), [ tha, ' ', useGwMacBtn, ' ', useIfaceMacBtn ],
+				row(_('源 IP'), spa, _('默认填充接口读取到的网关地址')),
+				row(_('源 MAC'), [ sha, ' ', useGwMacBtn, ' ', useIfaceMacBtn ],
 					_('默认填充接口读取到的网关 MAC，可点击右侧按钮选择使用网关 MAC 或接口 MAC')),
+				row(_('目标 IP'), tpa, _('从扫描结果中选择或手动输入，输入时按扫描结果自动填充目标 MAC')),
+				row(_('目标 MAC'), tha, _('可从扫描结果自动填充，也可手动修改')),
 				row(_('模式'), modeSel,
 					'ban: ' + _('先每秒发送目标 MAC 全为 0 的报文，结束后使用填写的目标 MAC 发送一帧')),
 				countRow,

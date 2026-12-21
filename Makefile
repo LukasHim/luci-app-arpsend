@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-arpsend
-PKG_VERSION:=1.1.0
+PKG_VERSION:=1.2.0
 PKG_RELEASE:=1
 PKG_LICENSE:=GPL-2.0-only
 
@@ -12,13 +12,13 @@ define Package/luci-app-arpsend
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
   TITLE:=LuCI ARP reply sender and IPv4 scanner
-  DEPENDS:=+luci-base +rpcd-mod-file +iputils-arping +arp-scan
+  DEPENDS:=+luci-base +rpcd-mod-file +arp-scan +arp-scan-database
 endef
 
 define Package/luci-app-arpsend/description
   LuCI application to send crafted ARP replies on a chosen interface
   (spoof / ban mode) and to ARP-scan the IPv4 subnet of that interface.
-  It uses iputils-arping and arp-scan as backends.
+  All ARP operations are performed with arp-scan.
 endef
 
 define Build/Compile
