@@ -179,7 +179,7 @@ return view.extend({
 
 		var modeSel = E('select', { 'class': 'cbi-input-select' }, [
 			E('option', { 'value': 'spoof' }, 'spoof — ' + _('按填写的源 / 目标发送 ARP 报文')),
-			E('option', { 'value': 'ban' }, 'ban — ' + _('先发全零目标 MAC，结束后补发正式报文'))
+			E('option', { 'value': 'ban' }, 'ban — ' + _('先发全零目标 MAC 报文，结束时按“结束时还原”处理'))
 		]);
 
 		var useGwMacBtn = E('button', {
@@ -207,7 +207,7 @@ return view.extend({
 		var durationRow = row(_('持续时间(秒)'), durationInp, _('发送持续时长，0 表示无限（直到点击停止）'));
 		var intervalRow = row(_('发送间隔(秒)'), intervalInp, _('每帧之间的间隔秒数，最小 1'));
 		var arpopRow = row(_('ARP 操作码 (--arpop)'), arpopInp,
-			_('ARP 头中的操作码，1 = Request，2 = Reply，默认 1，spoof / ban 共用'));
+			_('ARP 头中的操作码，1 = Request，2 = Reply，默认 1'));
 
 		var zeroShaWrap = E('label', { 'class': 'cbi-checkbox' }, [
 			zeroSha,
@@ -222,7 +222,7 @@ return view.extend({
 				_('结束时还原（补发源 IP 真实 MAC 的报文）')
 			]),
 			zeroShaWrap
-		]), _('结束时还原会先解析源 IP 的真实 MAC，并在任务结束或点击停止后补发一帧正式报文'));
+		]));
 
 		var startBtn = E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-negative' }, _('启动'));
 		var stopBtn = E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-neutral', 'disabled': 'disabled' }, _('停止'));
@@ -641,13 +641,11 @@ return view.extend({
 
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('发送 ARP 报文')),
-				row(_('源 IP'), spa, _('默认填充接口读取到的网关地址')),
-				row(_('源 MAC'), [ sha, ' ', useGwMacBtn, ' ', useIfaceMacBtn ],
-					_('默认填充接口读取到的网关 MAC，可点击右侧按钮选择使用网关 MAC 或接口 MAC')),
-				row(_('目标 IP'), tpa, _('从扫描结果中选择或手动输入，输入时按扫描结果自动填充目标 MAC')),
-				row(_('目标 MAC'), tha, _('可从扫描结果自动填充，也可手动修改')),
-				row(_('模式'), modeSel,
-					'ban: ' + _('先按发送间隔发送目标 MAC 全为 0 的报文，结束后使用填写的目标 MAC 补发一帧')),
+				row(_('源 IP'), spa),
+				row(_('源 MAC'), [ sha, ' ', useGwMacBtn, ' ', useIfaceMacBtn ]),
+				row(_('目标 IP'), tpa),
+				row(_('目标 MAC'), tha),
+				row(_('模式'), modeSel),
 				durationRow,
 				intervalRow,
 				arpopRow,
@@ -659,8 +657,7 @@ return view.extend({
 
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('扫描 IPv4 网段')),
-				row(_('扫描'), [ scanBtn ],
-					_('使用接口的 IP 与掩码计算网段并进行 ARP 扫描，结果可一键填充到上方')),
+				row(_('扫描'), [ scanBtn ]),
 				scanTable
 			]),
 
